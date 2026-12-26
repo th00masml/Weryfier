@@ -227,8 +227,29 @@ def stop(proc):
         proc.wait()
 
 
+KV_LINE = re.compile(r"size =\s*[\d.]+ MiB \(\s*(\d+) cells,\s*(\d+) layers.*?"
+                     r"K \((\w+)\):\s*([\d.]+) MiB, V \((\w+)\):\s*([\d.]+) MiB")
+
+
+def verify_kv(log_text, ktype, vtype):
+    """Return (record, None) if every KV cache the server allocated has the requested types, else (None, reason).
+
+    llama.cpp prints the line at verbosity 4 only. The MiB figures are the byte sizes of the allocated tensors,
+    so the report can check the type name against real memory.
+    """
+    found = KV_LINE.findall(log_text)
+    if not found:
+        return None, "KV cache type not verified: no KV cache line in the server log"
+    wrong = sorted({f"K={k} V={v}" for _, _, k, _, v, _ in found if (k, v) != (ktype, vtype)})
+    if wrong:
+        return None, f"KV cache type mismatch: asked for K={ktype} V={vtype}, server allocated {', '.join(wrong)}"
+    cells, layers, k, k_mib, v, v_mib = found[-1]
+    return {"kv_k_type": k, "kv_v_type": v, "kv_k_mib": float(k_mib), "kv_v_mib": float(v_mib),
+            "kv_cells": int(cells), "kv_layers": int(layers)}, None
+
+
 def start_server(args, model_path, kv, ctx, log_path):
-    """Return (process, None) for a server confirmed to be ours, or (None, reason)."""
+    """Return (process, verified KV record) for a server confirmed to be ours, or (None, reason)."""
     if port_in_use(args.port):
         # An older server here would answer for the new cell and its results would be mislabelled.
         raise SystemExit(f"Port {args.port} is already in use, probably by a llama-server left from an "
@@ -236,7 +257,7 @@ def start_server(args, model_path, kv, ctx, log_path):
     ktype, vtype = kv_types(kv)
     cmd = [args.server, "-m", model_path, "-c", str(ctx), "-np", "1", "-fa", "on",
            "-ctk", ktype, "-ctv", vtype, "--jinja", "-rea", "off", "-ngl", str(args.ngl),
-           "--port", str(args.port), "--no-webui"]
+           "--port", str(args.port), "--no-webui", "-lv", "4"]
     if args.threads:
         cmd += ["-t", str(args.threads)]
     log = open(log_path, "w")
@@ -268,7 +289,11 @@ def start_server(args, model_path, kv, ctx, log_path):
     if served and os.path.basename(served) != os.path.basename(model_path):
         stop(proc)
         return None, f"server reports model {served}, asked for {model_path}"
-    return proc, None
+    verified, reason = verify_kv(Path(log_path).read_text(errors="replace"), ktype, vtype)
+    if verified is None:
+        stop(proc)
+        return None, reason
+    return proc, verified
 
 
 def run_cell(args, out, name, model_path, kv, ctx):
@@ -280,10 +305,10 @@ def run_cell(args, out, name, model_path, kv, ctx):
         return
     cell_path.parent.mkdir(parents=True, exist_ok=True)
     (out / "logs").mkdir(exist_ok=True)
-    proc, reason = start_server(args, model_path, kv, ctx, out / "logs" / f"{stem}.log")
+    proc, info = start_server(args, model_path, kv, ctx, out / "logs" / f"{stem}.log")
     if proc is None:
-        print(f"FAIL  {name} kv={kv} ctx={ctx}: {reason}", flush=True)
-        failed_path.write_text(reason + "\n")
+        print(f"FAIL  {name} kv={kv} ctx={ctx}: {info}", flush=True)
+        failed_path.write_text(info + "\n")
         return
     rows, started = [], time.time()
     try:
@@ -305,7 +330,7 @@ def run_cell(args, out, name, model_path, kv, ctx):
                              "prompt_tokens": reply.get("usage", {}).get("prompt_tokens"),
                              "prompt_tps": timings.get("prompt_per_second"),
                              "prompt_n": timings.get("prompt_n"),
-                             "gen_tps": timings.get("predicted_per_second"),
+                             "gen_tps": timings.get("predicted_per_second"), **info,
                              **score(q["task"], q["gold"], output)})
     finally:
         stop(proc)
@@ -434,6 +459,25 @@ def cmd_report(args):
                     lo, hi = wilson(k, len(sub))
                     parts.append(f"{k / len(sub):.2f} ({lo:.2f}-{hi:.2f})")
                 L.append(f"| {ctx} | {m} | {kv} | {len(rows)} | " + " | ".join(parts) + " |")
+
+    L += ["", "## Verified KV cache", "", "Types and tensor sizes read from the server's own log for each cell. A cell "
+          "whose types differ from the request is recorded as failed. `K/f16` and `V/f16` are memory relative to the "
+          "f16 cell with the same weights and context; expect 0.531 for q8_0 and 0.281 for q4_0.", "",
+          "| ctx | model | kv | K type | V type | K MiB | V MiB | K/f16 | V/f16 |",
+          "|---|---|---|---|---|---|---|---|---|"]
+    for ctx in ctxs:
+        for m in models:
+            for kv in kvs:
+                row = next(iter(cells.get((m, kv, ctx), {}).values()), None)
+                if row is None:
+                    continue
+                if "kv_k_type" not in row:
+                    L.append(f"| {ctx} | {m} | {kv} | not recorded | not recorded | | | | |")
+                    continue
+                ref = next(iter(cells.get((m, "f16", ctx), {}).values()), {})
+                ratio = [f"{row[c] / ref[c]:.3f}" if ref.get(c) else "" for c in ("kv_k_mib", "kv_v_mib")]
+                L.append(f"| {ctx} | {m} | {kv} | {row['kv_k_type']} | {row['kv_v_type']} | {row['kv_k_mib']:.2f} | "
+                         f"{row['kv_v_mib']:.2f} | {ratio[0]} | {ratio[1]} |")
 
     L += ["", "## KV-cache effect within each weight quant", "",
           "Same questions, same weights, quantized KV cache against f16 KV cache. "

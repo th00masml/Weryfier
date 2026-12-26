@@ -10,7 +10,7 @@ Read `machine-setup.md` and `experiment-design.md` first.
 2. Do the preflight in `machine-setup.md`: record the power limit, close GPU-using apps, record baseline VRAM, set the sysmem fallback policy.
 3. Download three weight quants of one model from one quantizer. From `unsloth/Qwen3.8-27B-GGUF`: `Qwen3.8-27B-UD-Q3_K_XL.gguf` (13.1 GB), `Qwen3.8-27B-UD-Q4_K_M.gguf` (16.6 GB), `Qwen3.8-27B-UD-Q5_K_M.gguf` (19.9 GB).
 4. Sanity-check one small cell before the grid:
-   - the server log shows the requested KV cache type was applied,
+   - the report's "Verified KV cache" table shows the requested types and the expected size ratios (the harness fails a cell whose type does not match),
    - outputs contain no `<think>` block,
    - accuracy with f16 KV is neither at the floor nor 100% everywhere.
 5. If a 27B answers everything correctly in every cell, the test is saturated. Make the tasks harder (more needles, more near-duplicate tools, longer state chains) before drawing any conclusion.

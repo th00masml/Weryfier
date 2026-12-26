@@ -30,6 +30,8 @@ List models from lowest to highest precision. The last one is the reference for 
 
 Cells that do not fit in VRAM fail to start and are recorded as such. The run is resumable: rerun the same command with a lower `--ngl` (for example `--ngl 40`) and only the missing cells run, spilling some layers to system RAM. That is slow but gives the same answers, and it is the only way to get an `f16` KV reference at 64K for the larger weight files.
 
+Every cell checks that the KV type was really applied. The server is started with `-lv 4`, because llama.cpp prints the allocated cache types and sizes only from that verbosity up, and the harness compares them with the request. A mismatch, or a log without that line, marks the cell as failed. The verified types and sizes are stored with every answer, and the report shows each cache's size relative to f16 (0.531 for q8_0, 0.281 for q4_0) as a check that does not rely on the type name.
+
 `--noise-check` adds a second, identical f16 cell per model and context. Its row in the report shows how many answers differ between two runs that should be the same, which is the floor every other difference has to clear.
 
 A KV type can be written `K:V` to quantize keys and values differently, for example `--kv f16 q4_0 q4_0:f16 f16:q4_0`.
