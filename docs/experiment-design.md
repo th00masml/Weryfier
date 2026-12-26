@@ -58,6 +58,16 @@ Documents are generated once per context size and stored, so a rerun or a resume
 - Interaction: for each KV type and context, the KV effect on a lower-precision model minus the KV effect on the highest-precision model, with a 95% interval from a paired bootstrap over questions. Negative means low-bit weights lose more.
 - Speed: prompt tokens per second from the first question of each document, generation tokens per second from all questions.
 
+## Decision rules for the full run
+
+Written on 26 December 2026, before any 27B cell was run. All intervals are the report's 95% by-document intervals with at least eight documents.
+
+- Valid cell: the KV type is verified by the harness, and empty or cut-off answers stay under 5%.
+- Saturation: if f16 accuracy is above 0.95 or below 0.10 for a model and context, that model and context support no conclusion.
+- KV cost, per model and context: a KV type is harmful if its interval lies entirely below zero and its accuracy change is larger in size than the `f16-repeat` change. It is harmless if its interval lies entirely within -0.05 to +0.05. Anything else is inconclusive.
+- Hypothesis (low-bit weights make KV quantization worse), judged on q4_0 and the lowest-precision model against the highest: supported if the interaction interval lies entirely below zero in at least two of the three contexts and entirely above zero in none. Contradicted if the same holds with the signs reversed. Otherwise not supported.
+- Growth with context is described, not tested: the report has no interval for it.
+
 ## What the numbers can support
 
 All questions on one document read the same cached context, so a bad cache for one document moves thirty answers together. The unit of replication is the document, not the question. Intervals therefore resample whole documents, and the McNemar p-value, which treats questions as independent, is shown only as a rough guide. With fewer than about eight documents the interval is not trustworthy and the report says so.
