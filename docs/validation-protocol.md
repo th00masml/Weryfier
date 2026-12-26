@@ -13,6 +13,7 @@ Read `machine-setup.md` and `experiment-design.md` first.
    - the report's "Verified KV cache" table shows the requested types and the expected size ratios (the harness fails a cell whose type does not match),
    - outputs contain no `<think>` block,
    - accuracy with f16 KV is neither at the floor nor 100% everywhere.
+   Then run the collapse canary: every weight file with `--kv f16 q8_0 q4_0 --ctx 16384 --docs 2`, in the same separate `--out`. A collapse, as defined in the decision rules, does not stop the grid. It adds the `q4_0:f16` and `f16:q4_0` cells for that model. Record the `n_rot_k` and `n_rot_v` values from the server log: llama.cpp rotates quantized keys and values only in builds from April 2026 on, and `LLAMA_ATTN_ROT_DISABLE` turns it off.
 5. If a 27B answers everything correctly in every cell, the test is saturated. Make the tasks harder (more needles, more near-duplicate tools, longer state chains) before drawing any conclusion.
 6. Run the grid: KV types `f16 q8_0 q4_0`, contexts `16384 32768 65536`, plus `131072` for cells that fit.
 7. Cells that do not fit are recorded as failed. Rerun the same command with a lower `--ngl` to fill in the missing reference cells. Slow, same answers. The run is resumable.

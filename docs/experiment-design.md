@@ -12,6 +12,8 @@ On a 24 GB card, a 27B model at about 4 bits per weight leaves room for roughly 
 
 The closest published work is a community benchmark from 6 November 2026 ([erli.xyz](https://erli.xyz/posts/qwen38-27b-quant-kv-comparison/)): 35 weight quants of Qwen3.8-27B, each with 16-, 8- and 4-bit KV caches, on prompts up to 64K tokens, scored by KL divergence and top-1 agreement against the full-precision model. It found an 8-bit cache free and a 4-bit cache adding a roughly fixed penalty that grew 15 to 30% between the first 4K tokens and 16K to 32K. An August 2026 video ran a full two-by-two grid on Mistral 7B with answer-flip counts on 500 questions and found the two kinds of quantization interacting in both directions. The agent-focused quantization papers (arXiv 2607.27275, 2611.26157) keep the KV cache at 16 bits and name low-bit caches as future work.
 
+PRO-KV ([arXiv 2612.19709](https://arxiv.org/abs/2612.19709), December 2026) reports that llama.cpp's q4_0 cache takes Qwen2.5-7B from 80% to 0% on GSM8K while Qwen3-4B and Llama-3.1-8B lose one or two points. It traces the collapse to a large offset shared by all keys. So a 4-bit cache can break one model completely and spare another, which is why the decision rules below handle a collapse separately. It does not test a 27B model or cross the KV type with weight quantization.
+
 What this experiment adds: task-level scoring (exact recall, state tracking, tool selection with error channels) instead of distribution drift, and contexts beyond 64K where they fit. It should be presented as a complement to the erli.xyz benchmark, and its results compared with that benchmark's where they overlap.
 
 ## Hypothesis
@@ -62,10 +64,12 @@ Documents are generated once per context size and stored, so a rerun or a resume
 
 Written on 26 December 2026, before any 27B cell was run. All intervals are the report's 95% by-document intervals with at least eight documents.
 
-- Valid cell: the KV type is verified by the harness, and empty or cut-off answers stay under 5%.
+- Valid cell: the KV type is verified by the harness, and empty or cut-off answers stay under 5%. A collapsed cell (next rule) is exempt from the 5% limit, because broken output is then the result.
+- Collapse: a quantized-KV cell has collapsed if its accuracy is at or below 0.10 while the f16 cell of the same model and context is at or above 0.30. It is reported as a collapse. It is left out of the interaction, because two cells at the floor differ only by their f16 scores and would fake an interaction. If q4_0 collapses for the lowest- or highest-precision model, the hypothesis is not testable at that context, and that context does not count towards the two of three below.
 - Saturation: if f16 accuracy is above 0.95 or below 0.10 for a model and context, that model and context support no conclusion.
 - KV cost, per model and context: a KV type is harmful if its interval lies entirely below zero and its accuracy change is larger in size than the `f16-repeat` change. It is harmless if its interval lies entirely within -0.05 to +0.05. Anything else is inconclusive.
 - Hypothesis (low-bit weights make KV quantization worse), judged on q4_0 and the lowest-precision model against the highest: supported if the interaction interval lies entirely below zero in at least two of the three contexts and entirely above zero in none. Contradicted if the same holds with the signs reversed. Otherwise not supported.
+- After a q4_0 collapse, the same model and context also run `q4_0:f16` and `f16:q4_0`, to show whether keys or values cause it.
 - Growth with context is described, not tested: the report has no interval for it.
 
 ## What the numbers can support
